@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
-	"os"
-	"sync/atomic"
 	"time"
 
 	gorilla "github.com/gorilla/websocket"
@@ -16,10 +14,20 @@ import (
 	"github.com/sourcegraph/jsonrpc2/websocket"
 )
 
+const pollInterval = 1 * time.Second
+
 type Config struct {
-	PlayerCountCheckInterval      time.Duration `env:"PLAYERMON_PLAYER_COUNT_CHECK_INTERVAL"`
-	MCServerManagementAPIEndpoint string        `env:"PLAYERMON_MC_MGMT_ENDPOINT,required"`
-	MCServerManagementAPIToken    string        `env:"PLAYERMON_MC_MGMT_TOKEN,required"`
+	// EmptyServerTimeout is how long the server may have zero players
+	// connected before it gets stopped.
+	EmptyServerTimeout time.Duration `env:"PLAYERMON_EMPTY_SERVER_TIMEOUT" envDefault:"30s"`
+
+	// EndpointUnreachableTimeout is how long the management endpoint may be
+	// unreachable, be it during startup or once connected, before the
+	// server gets stopped.
+	EndpointUnreachableTimeout time.Duration `env:"PLAYERMON_ENDPOINT_UNREACHABLE_TIMEOUT" envDefault:"1m"`
+
+	MCServerManagementAPIEndpoint string
+	MCServerManagementAPIToken    string
 }
 
 type ServerStopper interface {
@@ -47,8 +55,9 @@ type player struct {
 
 func (m Monitor) Run(ctx context.Context) error {
 	m.logger.InfoContext(ctx, "waiting for minecraft server management endpoint")
-	if err := waitEndpointReady(m.conf.MCServerManagementAPIEndpoint, 20*time.Second); err != nil {
-		return fmt.Errorf("wait endpoint ready: %w", err)
+	if err := waitEndpointReady(m.conf.MCServerManagementAPIEndpoint, m.conf.EndpointUnreachableTimeout); err != nil {
+		m.logger.ErrorContext(ctx, "management endpoint unreachable for too long, stopping server", "err", err)
+		return m.stop(ctx)
 	}
 
 	wsConn, resp, err := gorilla.DefaultDialer.Dial(m.conf.MCServerManagementAPIEndpoint, map[string][]string{
@@ -71,70 +80,67 @@ func (m Monitor) Run(ctx context.Context) error {
 		return fmt.Errorf("dial: %w", err)
 	}
 
-	m.logger.InfoContext(ctx, "started servermon")
-
 	rpcConn := jsonrpc2.NewConn(ctx, websocket.NewObjectStream(wsConn), &m)
 	defer rpcConn.Close()
 
-	listTicker := time.NewTicker(1 * time.Second)
-	defer listTicker.Stop()
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
 
-	checkTicker := time.NewTicker(m.conf.PlayerCountCheckInterval)
-	defer checkTicker.Stop()
+	now := time.Now()
+	lastPlayerSeen := now
+	lastReachable := now
 
-	joined := atomic.Bool{}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case now := <-ticker.C:
+			players, err := m.listPlayers(ctx, rpcConn)
+			if err != nil {
+				m.logger.ErrorContext(ctx, "failed to call players", "err", err)
+			} else {
+				lastReachable = now
+				if len(players) > 0 {
+					lastPlayerSeen = now
+				}
+			}
 
-	podName := os.Getenv("POD_NAME")
-	if podName == "" {
-		return fmt.Errorf("POD_NAME not set")
-	}
-
-	podNamespace := os.Getenv("POD_NAMESPACE")
-	if podNamespace == "" {
-		return fmt.Errorf("POD_NAMESPACE not set")
-	}
-
-	logger := m.logger.With("pod_name", podName, "pod_namespace", podNamespace)
-
-	go func() {
-		for range listTicker.C {
-			players := make([]player, 0)
-
-			if err := rpcConn.Call(ctx, "minecraft:players", nil, &players); err != nil {
-				logger.ErrorContext(ctx, "failed to call players", "err", err)
+			var reason string
+			switch {
+			case now.Sub(lastReachable) >= m.conf.EndpointUnreachableTimeout:
+				reason = "management endpoint unreachable for too long"
+			case now.Sub(lastPlayerSeen) >= m.conf.EmptyServerTimeout:
+				reason = "server empty for too long"
+			default:
 				continue
 			}
 
-			logger.Debug("got players", "player_count", len(players))
-
-			if len(players) > 0 {
-				joined.Store(true)
-			}
-		}
-	}()
-
-	go func() {
-		for range checkTicker.C {
-			if joined.Load() {
-				joined.Store(false)
+			m.logger.InfoContext(ctx, reason+", stopping server")
+			if err := m.stop(ctx); err != nil {
+				m.logger.ErrorContext(ctx, "failed to stop server, retrying next check", "err", err)
 				continue
 			}
 
-			logger.Info(
-				"player count has been 0 for too long, deleting pod",
-				"check_interval", m.conf.PlayerCountCheckInterval,
-			)
-
-			if err := m.stopper.Stop(); err != nil {
-				logger.Error(
-					"failed to stop server, retry happens next player count check",
-					"err", err,
-				)
-			}
+			return nil
 		}
-	}()
+	}
+}
 
-	<-ctx.Done()
+func (m Monitor) listPlayers(ctx context.Context, rpcConn *jsonrpc2.Conn) ([]player, error) {
+	players := make([]player, 0)
+	if err := rpcConn.Call(ctx, "minecraft:players", nil, &players); err != nil {
+		return nil, err
+	}
+
+	m.logger.Debug("got players", "player_count", len(players))
+	return players, nil
+}
+
+func (m Monitor) stop(ctx context.Context) error {
+	if err := m.stopper.Stop(); err != nil {
+		return fmt.Errorf("stop: %w", err)
+	}
+	m.logger.InfoContext(ctx, "server stopped")
 	return nil
 }
 

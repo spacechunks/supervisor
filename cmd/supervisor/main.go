@@ -11,17 +11,19 @@ import (
 	"syscall"
 
 	"github.com/caarlos0/env/v11"
+	"github.com/spacechunks/supervisor/internal/playermon"
 	"github.com/spacechunks/supervisor/internal/process"
+	"github.com/spacechunks/supervisor/internal/serverconfig"
 )
 
 type config struct {
-	ServerExecutablePath string `env:"SUPERVISOR_SERVER_EXECUTABLE_PATH" envDefault:"/opt/mc/server.jar"`
-	ServerWorkDir        string `env:"SUPERVISOR_SERVER_WORK_DIR" envDefault:"/opt/mc"`
+	ServerExecutablePath string           `env:"SUPERVISOR_SERVER_EXECUTABLE_PATH" envDefault:"/opt/mc/server.jar"`
+	ServerWorkDir        string           `env:"SUPERVISOR_SERVER_WORK_DIR" envDefault:"/opt/mc"`
+	PlayerMonConfig      playermon.Config `envPrefix:"SUPERVISOR_PLAYERMON_"`
 }
 
 func main() {
 	var (
-		//cfg         playermon.Config
 		logger      = slog.New(slog.NewJSONHandler(os.Stdout, nil))
 		ctx, cancel = context.WithCancel(context.Background())
 	)
@@ -31,11 +33,26 @@ func main() {
 		die(logger, "failed to parse config", err)
 	}
 
-	//mon := playermon.New(
-	//	logger.With("component", "playermon"),
-	//	cfg,
-	//	nil, // TODO: server stopper
-	//)
+	rt, err := os.OpenRoot(cfg.ServerWorkDir)
+	if err != nil {
+		die(logger, "failed to open server work dir", err)
+	}
+
+	defer rt.Close()
+
+	// sanitize configs BEFORE reading credentials. config sanitization
+	// will configure credentials if they are not present.
+	if err := serverconfig.SanitizeConfigs(rt); err != nil {
+		die(logger, "failed to sanitize configs", err)
+	}
+
+	endpoint, secret, err := serverconfig.MCMgmtServerCredentials("paper", rt)
+	if err != nil {
+		die(logger, "failed to read mc mgmt server credentials", err)
+	}
+
+	cfg.PlayerMonConfig.MCServerManagementAPIEndpoint = endpoint
+	cfg.PlayerMonConfig.MCServerManagementAPIToken = secret
 
 	proc, err := process.Run(
 		cfg.ServerWorkDir,
@@ -45,6 +62,19 @@ func main() {
 	if err != nil {
 		die(logger, "failed to run minecraft server", err)
 	}
+
+	mon := playermon.New(
+		logger.With("component", "playermon"),
+		cfg.PlayerMonConfig,
+		proc,
+	)
+
+	go func() {
+		if err := mon.Run(ctx); err != nil {
+			logger.Error("failed to run playermon", "err", "err")
+		}
+		cancel()
+	}()
 
 	serverLogger := logger.With("component", "server")
 	go readLines(serverLogger, "stdout", proc.Stdout)
@@ -74,13 +104,6 @@ func main() {
 		wg.Done()
 		cancel()
 	}()
-
-	//if err := mon.Run(ctx); err != nil {
-	//	if !errors.Is(err, context.Canceled) {
-	//		logger.ErrorContext(ctx, "failed to run servermon", "err", err)
-	//		os.Exit(1)
-	//	}
-	//}
 
 	<-ctx.Done()
 

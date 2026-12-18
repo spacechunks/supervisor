@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"syscall"
 )
 
 type Handle struct {
@@ -23,4 +24,9 @@ func (h Handle) Wait() error {
 
 func (h Handle) Signal(sig os.Signal) error {
 	return h.cmd.Process.Signal(sig)
+}
+
+func (h Handle) Stop() error {
+	// TODO: if sending signal does not work, maybe fall back to stopping via server command
+	return h.cmd.Process.Signal(syscall.SIGINT)
 }

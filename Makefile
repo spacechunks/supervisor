@@ -4,10 +4,15 @@ PAPER_API := https://fill.papermc.io/v3/projects/paper/versions/$(MC_VERSION)/bu
 WORK := ./work
 PAPER_JAR := $(WORK)/paper-$(MC_VERSION)-$(PAPER_BUILD).jar
 
+.PHONY: mocks
+mocks:
+	go tool mockery
+
 .PHONY: dev
 dev-java-25: $(PAPER_JAR)
 	@docker build -f ./build/java25.dockerfile -t supervisor:test . && \
 	 docker run --rm -it --name supervisor-dev \
+	 -p 25565:25565 \
 	 -v "./work/paper-$(MC_VERSION)-$(PAPER_BUILD).jar:/opt/mc/server.jar" supervisor:test
 
 $(PAPER_JAR):
