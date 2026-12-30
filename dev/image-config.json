@@ -1,0 +1,8 @@
+{
+  "platform": "paper",
+  "cmd": [
+    "java",
+    "-jar",
+    "server.jar"
+  ]
+}

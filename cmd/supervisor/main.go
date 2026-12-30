@@ -3,14 +3,18 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
 	"github.com/caarlos0/env/v11"
+	imagev1 "github.com/spacechunks/image/v1"
 	"github.com/spacechunks/supervisor/internal/playermon"
 	"github.com/spacechunks/supervisor/internal/process"
 	"github.com/spacechunks/supervisor/internal/serverconfig"
@@ -40,6 +44,25 @@ func main() {
 
 	defer rt.Close()
 
+	data, err := os.ReadFile(filepath.Join(cfg.ServerWorkDir, "image-config.json"))
+	if err != nil {
+		die(logger, "failed to read image-config.json", err)
+	}
+
+	var imageCfg imagev1.Config
+	if err := json.Unmarshal(data, &imageCfg); err != nil {
+		die(logger, "failed parse image-config.json", err)
+	}
+
+	logger.Info(
+		"found image config",
+		"platform", imageCfg.Platform,
+		"created_by", imageCfg.CreatedBy,
+		"created", imageCfg.Created,
+		"version", imageCfg.Version,
+		"cmd", strings.Join(imageCfg.CMD, " "),
+	)
+
 	// sanitize configs BEFORE reading credentials. config sanitization
 	// will configure credentials if they are not present.
 	if err := serverconfig.SanitizeConfigs(rt); err != nil {
@@ -56,8 +79,8 @@ func main() {
 
 	proc, err := process.Run(
 		cfg.ServerWorkDir,
-		"java",
-		"-jar", cfg.ServerExecutablePath,
+		imageCfg.CMD[0],
+		imageCfg.CMD[1:]...,
 	)
 	if err != nil {
 		die(logger, "failed to run minecraft server", err)
