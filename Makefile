@@ -13,7 +13,8 @@ dev-java-25: $(PAPER_JAR)
 	@docker build -f ./build/java25.dockerfile -t supervisor:test . && \
 	 docker run --rm -it --name supervisor-dev \
 	 -p 25565:25565 \
-	 -v "./work/paper-$(MC_VERSION)-$(PAPER_BUILD).jar:/opt/mc/server.jar" supervisor:test
+	 -v "./work/paper-$(MC_VERSION)-$(PAPER_BUILD).jar:/opt/mc/server.jar" \
+	 -v "./dev/image-config.json:/opt/mc/image-config.json" supervisor:test
 
 $(PAPER_JAR):
 	@mkdir -p work/
