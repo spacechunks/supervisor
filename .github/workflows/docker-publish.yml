@@ -24,6 +24,17 @@ jobs:
             platform: java8
             dockerfile: java8.dockerfile
           #
+          # JAVA 21
+          #
+          - os: ubuntu-22.04
+            arch: amd64
+            platform: java21
+            dockerfile: java21.dockerfile
+          - os: ubuntu-22.04-arm
+            arch: arm64
+            platform: java21
+            dockerfile: java21.dockerfile
+          #
           # JAVA 25
           #
           - os: ubuntu-22.04
