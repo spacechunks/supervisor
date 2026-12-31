@@ -13,22 +13,37 @@ jobs:
       matrix:
         include:
           #
+          # JAVA 8
+          #
+          - os: ubuntu-22.04
+            arch: amd64
+            platform: java8
+            dockerfile: java8.dockerfile
+          - os: ubuntu-22.04-arm
+            arch: arm64
+            platform: java8
+            dockerfile: java8.dockerfile
+          #
           # JAVA 25
           #
           - os: ubuntu-22.04
             arch: amd64
+            platform: java25
             dockerfile: java25.dockerfile
           - os: ubuntu-22.04-arm
             arch: arm64
+            platform: java25
             dockerfile: java25.dockerfile
           #
           # STANDALONE
           #
           - os: ubuntu-22.04
             arch: amd64
+            platform: standalone
             dockerfile: standalone.dockerfile
           - os: ubuntu-22.04-arm
             arch: arm64
+            platform: standalone
             dockerfile: standalone.dockerfile
     runs-on: ${{ matrix.os }}
     permissions:
@@ -54,10 +69,16 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           provenance: false
           push: true
-          tags: ${{ env.IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
+          tags: ${{ env.IMAGE }}:${{ github.sha }}-${{ matrix.platform }}-${{ matrix.arch }}
 
   docker-manifest:
     needs: docker-build
+    strategy:
+      matrix:
+        platform:
+          - java8
+          - java25
+          - standalone
     runs-on: ubuntu-22.04
     permissions:
       packages: write
@@ -73,8 +94,8 @@ jobs:
       - name: create multi-arch manifest
         run: |
           docker buildx imagetools create \
-            -t ${IMAGE}:${GITHUB_SHA} \
-            ${IMAGE}:${GITHUB_SHA}-amd64 \
-            ${IMAGE}:${GITHUB_SHA}-arm64
+            -t ${IMAGE}:${GITHUB_SHA}-${{ matrix.platform }} \
+            ${IMAGE}:${GITHUB_SHA}-${{ matrix.platform }}-amd64 \
+            ${IMAGE}:${GITHUB_SHA}-${{ matrix.platform }}-arm64
       - name: inspect
-        run: docker buildx imagetools inspect ${IMAGE}:${GITHUB_SHA}
+        run: docker buildx imagetools inspect ${IMAGE}:${GITHUB_SHA}-${{ matrix.platform }}
