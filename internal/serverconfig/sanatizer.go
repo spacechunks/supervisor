@@ -81,8 +81,6 @@ func SanitizeConfigs(root *os.Root) error {
 }
 
 func writeDefaultConfig(root *os.Root, path string) error {
-
-	fmt.Println(path)
 	def := defaultServerProperties()
 	//switch path {
 	//	case "spigot.yml":
