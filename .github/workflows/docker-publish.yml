@@ -13,6 +13,8 @@ jobs:
       matrix:
         include:
           #
+          # JAVA 8
+          #
           - os: ubuntu-22.04
             arch: amd64
             platform: java8
