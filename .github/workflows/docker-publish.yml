@@ -90,6 +90,7 @@ jobs:
           - java8
           - java25
           - standalone
+          - java21
     runs-on: ubuntu-22.04
     permissions:
       packages: write
